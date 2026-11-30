@@ -24,13 +24,17 @@ and name the version or the commit.
 ## What is worth reporting
 
 The integration runs inside Home Assistant with Home Assistant's privileges.
-It opens the serial port it is configured with, either a local device such as
-`/dev/ttyUSB0` or an `esphome://` URL to an ESPHome serial proxy, and it
-speaks the Arcana's text protocol over it.
+It opens the serial port it is configured with, and it speaks the Arcana's
+text protocol over it. The port is one that a user picks from Home
+Assistant's list of serial ports, such as a local device like `/dev/ttyUSB0`
+or a port that an ESPHome serial proxy shares, or a path or URL that the user
+enters by hand.
 
-**It handles an encryption key.** A network port's URL can carry the key of
-the proxy's ESPHome API. Anywhere the key reaches a log, a diagnostic, an
-entity's state or attributes, or the user interface is worth a report.
+**It can hold an encryption key.** Home Assistant's ESPHome integration keeps
+the key of a proxy it brokers, so a port picked from the list carries no key.
+A URL entered by hand can still carry the key of an ESPHome device's API.
+Anywhere such a key reaches a log, a diagnostic, an entity's state or
+attributes, or the user interface is worth a report.
 
 **It parses what the device sends.** Every reply from the port becomes an
 entity's state. A reply that crashes the integration, stalls Home Assistant's

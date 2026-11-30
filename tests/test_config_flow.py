@@ -6,56 +6,22 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from homeassistant import config_entries
+from homeassistant.components.usb import (
+    SerialDevice,
+    async_register_serial_port_scanner,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import SerialPortSelector
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-from serialx import SerialPortInfo
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
-from custom_components.hdfury_arcana.config_flow import MANUAL_ENTRY
 from custom_components.hdfury_arcana.const import DOMAIN
 
+from .conftest import ArcanaOnEveryPort
 
-def _mock_comport(device="/dev/ttyUSB0", serial_number="ABC", manufacturer="FTDI"):
-    """Create a serial port as serialx lists it."""
-    return SerialPortInfo(
-        device=device,
-        resolved_device=device,
-        vid=0x0403,
-        pid=0x6001,
-        serial_number=serial_number,
-        manufacturer=manufacturer,
-        product="USB Serial",
-        bcd_device=None,
-        interface_description=None,
-        interface_num=None,
-    )
-
-
-class FakeArcana:
-    """Answer commands the way an Arcana does on the far end of its port."""
-
-    def __init__(self, serial_number: str) -> None:
-        self.reader = asyncio.StreamReader()
-        self._serial_number = serial_number
-
-    def write(self, data: bytes) -> None:
-        args = data.decode().removeprefix("#arcana get ").split()
-        if args == ["ver"]:
-            reply = "ARCANA VER: 0.88"
-        elif args == ["serial"]:
-            reply = f"serial {self._serial_number}"
-        elif args[0] == "status":
-            reply = f"{args[1].upper()}: none"
-        else:
-            reply = f"{args[0]} off"
-        self.reader.feed_data(f"{reply}\r\n".encode())
-
-    def close(self) -> None:
-        """Close the connection."""
-
-    async def wait_closed(self) -> None:
-        """Wait for the connection to close."""
+PROXY_PORT = "esphome-hass://esphome/01JAUX2ENTRY?port_name=RS232"
 
 
 def _make_client_mock(ver="1.0", serial="SN001"):
@@ -66,167 +32,90 @@ def _make_client_mock(ver="1.0", serial="SN001"):
     return mock_client
 
 
+async def _start_flow(hass: HomeAssistant):
+    return await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+
+async def _choose_port(hass: HomeAssistant, port: str):
+    result = await _start_flow(hass)
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"serial_port": port}
+    )
+
+
 class TestUserStep:
-    """Test the port selection step."""
+    """Test the port step."""
 
-    async def test_shows_detected_ports_in_dropdown(self, hass: HomeAssistant):
-        ports = [_mock_comport("/dev/ttyUSB0"), _mock_comport("/dev/ttyUSB1")]
-
-        with patch(
-            "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-            return_value=ports,
-        ):
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
+    async def test_offers_the_ports_in_home_assistants_port_list(
+        self, hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    ):
+        result = await _start_flow(hass)
 
         assert result["type"] == FlowResultType.FORM
         assert result["step_id"] == "user"
-        (port_validator,) = result["data_schema"].schema.values()
-        assert port_validator.container == [
-            "/dev/ttyUSB0",
-            "/dev/ttyUSB1",
-            MANUAL_ENTRY,
-        ]
+        (port_field,) = result["data_schema"].schema.values()
+        assert isinstance(port_field, SerialPortSelector)
 
-    async def test_includes_manual_entry_option(self, hass: HomeAssistant):
-        ports = [_mock_comport()]
+        async_register_serial_port_scanner(
+            hass,
+            lambda hass: [
+                SerialDevice(
+                    device=PROXY_PORT,
+                    serial_number=None,
+                    manufacturer="ESPHome",
+                    description="AUX-2 (RS232)",
+                )
+            ],
+        )
+        client = await hass_ws_client(hass)
+        await client.send_json_auto_id({"type": "usb/list_serial_ports"})
+        response = await client.receive_json()
 
-        with patch(
-            "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-            return_value=ports,
-        ):
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
+        assert PROXY_PORT in [port["device"] for port in response["result"]]
 
-        # The dropdown options should include the manual entry sentinel
-        schema = result["data_schema"].schema
-        port_key = next(iter(schema.keys()))
-        validator = schema[port_key]
-        assert MANUAL_ENTRY in validator.container
+    async def test_picking_a_proxy_port_sets_it_up_as_the_entrys_port(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
+        result = await _choose_port(hass, PROXY_PORT)
+        await hass.async_block_till_done()
 
-    async def test_selecting_port_validates_and_creates_entry(
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        entry = result["result"]
+        assert entry.data["serial_port"] == PROXY_PORT
+        assert entry.unique_id == arcana_on_every_port.serial_number
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls == [PROXY_PORT, PROXY_PORT]
+
+    async def test_picking_a_local_port_sets_it_up_as_the_entrys_port(
         self, hass: HomeAssistant
     ):
-        ports = [_mock_comport("/dev/ttyUSB0")]
-
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=ports,
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_cls.return_value = _make_client_mock()
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyUSB0"},
-            )
+        with patch(
+            "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
+        ) as mock_cls:
+            mock_cls.return_value = _make_client_mock(ver="2.5", serial="XYZ789")
+            result = await _choose_port(hass, "/dev/ttyUSB0")
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
         assert result["data"]["serial_port"] == "/dev/ttyUSB0"
-
-    async def test_selecting_manual_goes_to_manual_step(self, hass: HomeAssistant):
-        ports = [_mock_comport()]
-
-        with patch(
-            "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-            return_value=ports,
-        ):
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": MANUAL_ENTRY},
-            )
-
-        assert result["type"] == FlowResultType.FORM
-        assert result["step_id"] == "manual"
-
-    async def test_no_ports_detected_goes_straight_to_manual(self, hass: HomeAssistant):
-        with patch(
-            "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-            return_value=[],
-        ):
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-
-        assert result["type"] == FlowResultType.FORM
-        assert result["step_id"] == "manual"
-
-
-class TestManualStep:
-    """Test the manual port entry step."""
-
-    async def test_creates_entry_on_success(self, hass: HomeAssistant):
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=[],
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_cls.return_value = _make_client_mock(ver="2.5", serial="XYZ789")
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyACM0"},
-            )
-
-        assert result["type"] == FlowResultType.CREATE_ENTRY
-        assert result["data"]["serial_port"] == "/dev/ttyACM0"
         assert result["data"]["firmware_version"] == "2.5"
         assert result["data"]["serial_number"] == "XYZ789"
         assert result["result"].unique_id == "XYZ789"
 
-    async def test_sets_up_a_network_port_from_its_url(self, hass: HomeAssistant):
+    async def test_a_url_entered_by_hand_sets_it_up_as_the_entrys_port(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
         url = "esphome://aux-2.local:6053?port_name=Port%201"
-        opened_urls = []
 
-        async def open_arcana(*, url, **settings):
-            opened_urls.append(url)
-            arcana = FakeArcana(serial_number="AUX2SN")
-            return arcana.reader, arcana
-
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=[],
-            ),
-            patch(
-                "custom_components.hdfury_arcana.serial_client.open_serial_connection",
-                side_effect=open_arcana,
-            ),
-        ):
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": url},
-            )
-            await hass.async_block_till_done()
+        result = await _choose_port(hass, url)
+        await hass.async_block_till_done()
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
         entry = result["result"]
         assert entry.data["serial_port"] == url
         assert entry.state is ConfigEntryState.LOADED
-        assert entry.runtime_data.coordinator.data["serial"] == "AUX2SN"
-        assert opened_urls == [url, url]
+        assert arcana_on_every_port.opened_urls == [url, url]
 
 
 class TestOptionsFlow:
@@ -263,114 +152,54 @@ class TestOptionsFlow:
         assert entry.options["signal_poll_interval"] == 60
 
 
+async def _choose_port_that_fails(
+    hass: HomeAssistant, port: str, *, connect=None, get=None
+):
+    """Choose a port whose client fails as the given side effects say."""
+    with patch(
+        "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
+    ) as mock_cls:
+        mock_client = AsyncMock()
+        mock_client.connect = AsyncMock(side_effect=connect)
+        mock_client.get = AsyncMock(side_effect=get)
+        mock_cls.return_value = mock_client
+        return await _choose_port(hass, port)
+
+
 class TestConnectionErrors:
     """Test error handling during connection verification."""
 
     async def test_shows_error_on_connection_failure(self, hass: HomeAssistant):
-        ports = [_mock_comport()]
-
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=ports,
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_client = AsyncMock()
-            mock_client.connect = AsyncMock(side_effect=ConnectionError("nope"))
-            mock_cls.return_value = mock_client
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyUSB0"},
-            )
+        result = await _choose_port_that_fails(
+            hass, "/dev/ttyUSB0", connect=ConnectionError("nope")
+        )
 
         assert result["type"] == FlowResultType.FORM
         assert result["errors"]["base"] == "cannot_connect"
 
     async def test_shows_error_on_timeout(self, hass: HomeAssistant):
-        ports = [_mock_comport()]
-
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=ports,
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_client = AsyncMock()
-            mock_client.connect = AsyncMock(side_effect=asyncio.TimeoutError)
-            mock_cls.return_value = mock_client
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyUSB0"},
-            )
+        result = await _choose_port_that_fails(
+            hass, "/dev/ttyUSB0", connect=asyncio.TimeoutError
+        )
 
         assert result["type"] == FlowResultType.FORM
         assert result["errors"]["base"] == "cannot_connect"
 
     async def test_shows_error_on_incomplete_read(self, hass: HomeAssistant):
-        ports = [_mock_comport()]
-
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=ports,
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_client = AsyncMock()
-            mock_client.get = AsyncMock(
-                side_effect=asyncio.IncompleteReadError(b"partial", 100)
-            )
-            mock_cls.return_value = mock_client
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyUSB0"},
-            )
+        result = await _choose_port_that_fails(
+            hass, "/dev/ttyUSB0", get=asyncio.IncompleteReadError(b"partial", 100)
+        )
 
         assert result["type"] == FlowResultType.FORM
         assert result["errors"]["base"] == "cannot_connect"
 
-    async def test_manual_step_shows_error_on_failure(self, hass: HomeAssistant):
-        with (
-            patch(
-                "custom_components.hdfury_arcana.config_flow.async_list_serial_ports",
-                return_value=[],
-            ),
-            patch(
-                "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-            ) as mock_cls,
-        ):
-            mock_client = AsyncMock()
-            mock_client.connect = AsyncMock(side_effect=ConnectionError("nope"))
-            mock_cls.return_value = mock_client
-
-            result = await hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            )
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"],
-                user_input={"serial_port": "/dev/ttyACM0"},
-            )
+    async def test_keeps_the_port_entered_when_it_fails(self, hass: HomeAssistant):
+        result = await _choose_port_that_fails(
+            hass, "/dev/ttyACM0", connect=ConnectionError("nope")
+        )
 
         assert result["type"] == FlowResultType.FORM
-        assert result["step_id"] == "manual"
+        assert result["step_id"] == "user"
         assert result["errors"]["base"] == "cannot_connect"
+        (port_key,) = result["data_schema"].schema.keys()
+        assert port_key.description == {"suggested_value": "/dev/ttyACM0"}

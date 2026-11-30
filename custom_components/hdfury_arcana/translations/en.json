@@ -3,15 +3,9 @@
     "step": {
       "user": {
         "title": "Select serial port",
+        "description": "Pick the serial port the Arcana is connected to. The list includes the ports that ESPHome serial proxies share. For a port the list doesn't show, choose Enter manually and enter its path or URL. A port's URL is the Device that Settings > Connectivity > Serial shows for it.",
         "data": {
           "serial_port": "Serial port"
-        }
-      },
-      "manual": {
-        "title": "Enter serial port",
-        "description": "Enter the device path of a serial port on this host, such as /dev/ttyUSB0. For a port that an ESPHome serial proxy shares over the network, enter its URL in the form esphome://HOST:6053?port_name=PORT.",
-        "data": {
-          "serial_port": "Serial port path or URL"
         }
       }
     },

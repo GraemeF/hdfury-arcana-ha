@@ -8,7 +8,7 @@ import logging
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResult
-from serialx import async_list_serial_ports
+from homeassistant.helpers.selector import SerialPortSelector
 
 from .const import DOMAIN
 from .coordinator import DEFAULT_SIGNAL_POLL_INTERVAL
@@ -16,12 +16,7 @@ from .serial_client import ArcanaSerialClient
 
 _LOGGER = logging.getLogger(__name__)
 
-MANUAL_ENTRY = "Enter manually..."
-
-
-async def _async_detected_ports() -> list[str]:
-    """Return the device path of each serial port on the host."""
-    return [port.device for port in await async_list_serial_ports()]
+PORT_SCHEMA = vol.Schema({vol.Required("serial_port"): SerialPortSelector()})
 
 
 class ArcanaOptionsFlow(config_entries.OptionsFlow):
@@ -62,68 +57,37 @@ class ArcanaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, str] | None = None
     ) -> FlowResult:
-        """Handle port selection step."""
-        errors: dict[str, str] = {}
-
-        port_list = await _async_detected_ports()
-
-        if not port_list:
-            return await self.async_step_manual()
-
-        if user_input is not None:
-            if user_input["serial_port"] == MANUAL_ENTRY:
-                return await self.async_step_manual()
-            return await self._validate_and_create(
-                user_input["serial_port"], "user", errors
-            )
-
-        port_list.append(MANUAL_ENTRY)
-        schema = vol.Schema({vol.Required("serial_port"): vol.In(port_list)})
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
-
-    async def async_step_manual(
-        self, user_input: dict[str, str] | None = None
-    ) -> FlowResult:
-        """Handle manual port entry step."""
+        """Handle the port step."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            return await self._validate_and_create(
-                user_input["serial_port"], "manual", errors
-            )
+            serial_port = user_input["serial_port"]
+            try:
+                info = await self._validate_connection(serial_port)
+            except TimeoutError, ConnectionError, asyncio.IncompleteReadError, OSError:
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Unexpected error during config flow")
+                errors["base"] = "unknown"
+            else:
+                await self.async_set_unique_id(info["serial_number"])
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title="HDFury Arcana",
+                    data={
+                        "serial_port": serial_port,
+                        "firmware_version": info["firmware_version"],
+                        "serial_number": info["serial_number"],
+                    },
+                )
 
-        schema = vol.Schema({vol.Required("serial_port"): str})
-        return self.async_show_form(step_id="manual", data_schema=schema, errors=errors)
-
-    async def _validate_and_create(
-        self, serial_port: str, step_id: str, errors: dict[str, str]
-    ) -> FlowResult:
-        """Validate connection and create config entry, or show errors."""
-        try:
-            info = await self._validate_connection(serial_port)
-        except TimeoutError, ConnectionError, asyncio.IncompleteReadError, OSError:
-            errors["base"] = "cannot_connect"
-        except Exception:
-            _LOGGER.exception("Unexpected error during config flow")
-            errors["base"] = "unknown"
-        else:
-            await self.async_set_unique_id(info["serial_number"])
-            self._abort_if_unique_id_configured()
-            return self.async_create_entry(
-                title="HDFury Arcana",
-                data={
-                    "serial_port": serial_port,
-                    "firmware_version": info["firmware_version"],
-                    "serial_number": info["serial_number"],
-                },
-            )
-
-        if step_id == "manual":
-            schema = vol.Schema({vol.Required("serial_port"): str})
-        else:
-            port_list = [*await _async_detected_ports(), MANUAL_ENTRY]
-            schema = vol.Schema({vol.Required("serial_port"): vol.In(port_list)})
-        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(
+                PORT_SCHEMA, user_input or {}
+            ),
+            errors=errors,
+        )
 
     async def _validate_connection(self, serial_port: str) -> dict[str, str]:
         """Validate the serial connection by querying version and serial."""

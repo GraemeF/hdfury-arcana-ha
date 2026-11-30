@@ -14,7 +14,7 @@ The integration communicates at 19200 baud, 8N1.
 
 ### Over the network
 
-The integration can also reach the Arcana through a serial port that an [ESPHome serial proxy](https://esphome.io/components/serial_proxy/) shares over the network, such as an RS-232 port on a [Home Assistant Connect AUX-2](https://www.home-assistant.io/connect/aux-2/). Connect the Arcana's RS-232 jack to the proxy's port, and set the port up in the integration by its URL, as [Network serial ports](#network-serial-ports) describes.
+The integration can also reach the Arcana through a serial port that an [ESPHome serial proxy](https://esphome.io/components/serial_proxy/) shares over the network, such as an RS-232 port on a [Home Assistant Connect AUX-2](https://www.home-assistant.io/connect/aux-2/). Connect the Arcana's RS-232 jack to the proxy's port, and add the proxy to Home Assistant's ESPHome integration. The proxy's ports then appear in the integration's list of serial ports.
 
 ## Installation
 
@@ -34,20 +34,10 @@ Copy the `custom_components/hdfury_arcana` directory into your Home Assistant `c
 
 1. Go to **Settings → Devices & Services → Add Integration**
 2. Search for "HDFury Arcana"
-3. Select the serial port, such as `/dev/ttyUSB0`. For a port the list doesn't show, including a network port, choose **Enter manually...** and enter its path or URL.
+3. Pick the Arcana's serial port from the list. The list shows the serial ports on the Home Assistant host, such as `/dev/ttyUSB0`, and lists the ports that ESPHome serial proxies share under **Serial proxies**.
 4. The integration will verify the connection and detect the device
 
-### Network serial ports
-
-A port that an ESPHome serial proxy shares has a URL of this form:
-
-```
-esphome://<host>:6053?port_name=<port name>
-```
-
-- `<host>` is the proxy's hostname or IP address, and 6053 is the port of its ESPHome API.
-- `<port name>` is the name the proxy's ESPHome configuration gives the serial port. Write a space in it as `+`.
-- If the proxy's API uses an encryption key, add `&key=<encryption key>` to the URL. Write `+` in the key as `%2B`, `/` as `%2F` and `=` as `%3D`.
+For a port the list doesn't show, choose **Enter manually** at the foot of the list and enter the port's path or URL. A port's URL is the **Device** that **Settings → Connectivity → Serial** shows for it.
 
 ### Options
 
@@ -136,7 +126,7 @@ A binary sensor reads unknown when the Arcana does not answer for it. Some firmw
 
 ## Requirements
 
-- HDFury Arcana connected via USB-to-3.5mm RS-232 cable (FTDI chipset recommended), or to an ESPHome serial proxy
+- HDFury Arcana connected via USB-to-3.5mm RS-232 cable (FTDI chipset recommended), or to an ESPHome serial proxy that Home Assistant's ESPHome integration has added
 - Home Assistant 2026.7.0 or later
 
 ## Licence

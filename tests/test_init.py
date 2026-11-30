@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -14,6 +15,8 @@ from custom_components.hdfury_arcana.coordinator import (
     SIGNAL_POLLED_PARAMS,
     STATIC_PARAMS,
 )
+
+from .conftest import ArcanaOnEveryPort
 
 
 def _mock_client_with_data():
@@ -38,6 +41,42 @@ def mock_entry(hass: HomeAssistant) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
+
+
+class TestUpgrade:
+    """Test that entries made by earlier releases still load."""
+
+    @pytest.mark.parametrize(
+        "serial_port",
+        [
+            "/dev/ttyUSB0",
+            "esphome://aux-2.local:6053?port_name=RS232",
+            "esphome-hass://esphome/01JAUX2ENTRY?port_name=RS232",
+        ],
+    )
+    async def test_an_entry_made_by_v0_5_0_beta_1_still_loads(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        serial_port: str,
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            version=1,
+            data={
+                "serial_port": serial_port,
+                "firmware_version": "0.88",
+                "serial_number": arcana_on_every_port.serial_number,
+            },
+            unique_id=arcana_on_every_port.serial_number,
+        )
+        entry.add_to_hass(hass)
+
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls == [serial_port]
 
 
 class TestUnloadOrdering:

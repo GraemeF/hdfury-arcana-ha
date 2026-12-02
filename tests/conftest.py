@@ -100,6 +100,9 @@ class FakePort:
     def answer(self, data: bytes) -> None:
         if not self._arcana.powered:
             return
+        if (link_drop := self._arcana.link_drop) is not None:
+            asyncio.get_running_loop().call_soon(self._drop, link_drop)
+            return
         args = data.decode().removeprefix("#arcana get ").split()
         if args == ["ver"]:
             reply = f"ARCANA VER: {self._arcana.firmware_version}"
@@ -115,6 +118,10 @@ class FakePort:
         # The reply arrives after the command has crossed the wire, so a client
         # waiting on it lets other clients send in the meantime.
         asyncio.get_running_loop().call_soon(self._send, reply)
+
+    def _drop(self, error: BaseException) -> None:
+        for client in self.clients:
+            client.reader.set_exception(error)
 
     def _send(self, reply: str) -> None:
         for client in self.clients:
@@ -142,6 +149,10 @@ class ArcanaOnEveryPort:
     powered: bool = True
     """Whether the Arcana answers commands. A port to an Arcana that is off
     still opens."""
+    link_drop: BaseException | None = None
+    """The error that a command's reply raises instead of arriving, as when the
+    link drops mid-command. The connection that saw it stays open until its
+    client closes it."""
     ports: dict[str, FakePort] = field(default_factory=dict)
 
     def open_connections(self) -> int:

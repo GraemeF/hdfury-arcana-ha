@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import AbstractAsyncContextManager, nullcontext
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import SerialPortSelector
 
@@ -17,6 +19,15 @@ from .serial_client import ArcanaSerialClient
 _LOGGER = logging.getLogger(__name__)
 
 PORT_SCHEMA = vol.Schema({vol.Required("serial_port"): SerialPortSelector()})
+
+
+def _port_released_by(
+    entry: config_entries.ConfigEntry,
+) -> AbstractAsyncContextManager[None]:
+    """Have a loaded entry let go of its port, which the new port may be."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return nullcontext()
+    return entry.runtime_data.coordinator.port_released()
 
 
 class ArcanaOptionsFlow(config_entries.OptionsFlow):
@@ -92,7 +103,8 @@ class ArcanaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             serial_port = user_input["serial_port"]
-            info = await self._identify_arcana(serial_port, errors)
+            async with _port_released_by(entry):
+                info = await self._identify_arcana(serial_port, errors)
             if info is not None:
                 await self.async_set_unique_id(info["serial_number"])
                 self._abort_if_unique_id_mismatch(reason="wrong_device")

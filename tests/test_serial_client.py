@@ -455,6 +455,108 @@ class TestReconnect:
         assert client._backoff_delay == client.INITIAL_BACKOFF
 
 
+class TestReleasingThePort:
+    """Test letting another client have the port for a while."""
+
+    @pytest.fixture
+    def opened_port(self, mock_serial_connection):
+        """Make every open of the port succeed, and count the opens."""
+        reader, writer = mock_serial_connection
+        reader.readuntil = AsyncMock(return_value=b"ok\r\n")
+        with patch(
+            "custom_components.hdfury_arcana.serial_client.open_serial_connection",
+            new_callable=AsyncMock,
+            return_value=(reader, writer),
+        ) as mock_open:
+            yield mock_open, writer
+
+    async def test_closes_the_port_until_the_next_command(self, client, opened_port):
+        mock_open, writer = opened_port
+        await client.connect()
+
+        async with client.port_released():
+            writer.close.assert_called_once()
+            assert not client.connected
+
+        assert await client.get("ver") == "ok"
+        assert mock_open.call_count == 2
+
+    async def test_commands_wait_until_the_port_is_back(self, client, opened_port):
+        mock_open, _ = opened_port
+        await client.connect()
+
+        async with client.port_released():
+            command = asyncio.create_task(client.get("ver"))
+            await asyncio.sleep(0)
+            assert not command.done()
+            assert mock_open.call_count == 1
+
+        assert await command == "ok"
+        assert mock_open.call_count == 2
+
+
+class TestDisconnectIsFinal:
+    """Test that a client its owner disconnected stays off the port."""
+
+    async def test_a_command_after_disconnect_does_not_reopen_the_port(
+        self, client, mock_serial_connection
+    ):
+        with patch(
+            "custom_components.hdfury_arcana.serial_client.open_serial_connection",
+            new_callable=AsyncMock,
+            return_value=mock_serial_connection,
+        ) as mock_open:
+            await client.connect()
+            await client.disconnect()
+
+            with pytest.raises(ConnectionError, match="disconnected"):
+                await client.get("ver")
+
+        mock_open.assert_called_once()
+
+    async def test_connect_after_disconnect_opens_the_port_again(
+        self, client, mock_serial_connection
+    ):
+        reader, _ = mock_serial_connection
+        reader.readuntil = AsyncMock(return_value=b"ok\r\n")
+        with patch(
+            "custom_components.hdfury_arcana.serial_client.open_serial_connection",
+            new_callable=AsyncMock,
+            return_value=mock_serial_connection,
+        ):
+            await client.connect()
+            await client.disconnect()
+            await client.connect()
+
+            assert await client.get("ver") == "ok"
+
+    async def test_disconnect_waits_for_the_command_in_flight(
+        self, client, mock_serial_connection
+    ):
+        reader, writer = mock_serial_connection
+        events = []
+
+        async def slow_read(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            events.append("reply read")
+            return b"ok\r\n"
+
+        reader.readuntil = slow_read
+        writer.close = MagicMock(side_effect=lambda: events.append("port closed"))
+        with patch(
+            "custom_components.hdfury_arcana.serial_client.open_serial_connection",
+            new_callable=AsyncMock,
+            return_value=mock_serial_connection,
+        ):
+            await client.connect()
+            command = asyncio.create_task(client.get("ver"))
+            await asyncio.sleep(0)
+            await client.disconnect()
+
+        assert await command == "ok"
+        assert events == ["reply read", "port closed"]
+
+
 class TestTransportErrorMarksDisconnected:
     """Test that transport errors during commands mark connection as failed."""
 

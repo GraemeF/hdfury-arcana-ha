@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.components.usb import (
     SerialDevice,
@@ -154,16 +155,18 @@ class TestOptionsFlow:
 
 
 OLD_PORT = "/dev/ttyUSB0"
+OLD_PORT_BY_ID = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A10K1ABC-if00-port0"
 NEW_PORT = "esphome-hass://esphome/01JAUX2ENTRY?port_name=RS232"
+NEW_PORT_BY_URL = "esphome://aux-2.local:6053?port_name=RS232"
 
 
 async def _set_up_entry_on_old_port(
-    hass: HomeAssistant, arcana: ArcanaOnEveryPort
+    hass: HomeAssistant, arcana: ArcanaOnEveryPort, port: str = OLD_PORT
 ) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
-            "serial_port": OLD_PORT,
+            "serial_port": port,
             "firmware_version": arcana.firmware_version,
             "serial_number": arcana.serial_number,
         },
@@ -182,6 +185,25 @@ async def _reconfigure_onto(hass: HomeAssistant, entry: MockConfigEntry, port: s
     )
     await hass.async_block_till_done()
     return result
+
+
+async def _reconfigure_while_polling(
+    hass: HomeAssistant, entry: MockConfigEntry, port: str
+):
+    """Reconfigure the entry while its signal poll runs."""
+    signal_coordinator = entry.runtime_data.signal_coordinator
+    result, _ = await asyncio.gather(
+        _reconfigure_onto(hass, entry, port), signal_coordinator.async_refresh()
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+async def _poll_signals(entry: MockConfigEntry) -> bool:
+    """Poll the entry's signals, and say whether the poll succeeded."""
+    signal_coordinator = entry.runtime_data.signal_coordinator
+    await signal_coordinator.async_refresh()
+    return signal_coordinator.last_update_success
 
 
 def _entity_ids_of(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
@@ -227,6 +249,53 @@ class TestReconfigureStep:
         assert entities_before
         assert _entity_ids_of(hass, entry) == entities_before
 
+    @pytest.mark.parametrize(
+        "shares_stream",
+        [False, True],
+        ids=["port admits one client", "port shares its stream"],
+    )
+    @pytest.mark.parametrize(
+        ("held_port", "new_port", "other_names"),
+        [
+            pytest.param(OLD_PORT, OLD_PORT, {}, id="same name"),
+            pytest.param(
+                OLD_PORT, OLD_PORT_BY_ID, {OLD_PORT_BY_ID: OLD_PORT}, id="by-id path"
+            ),
+            pytest.param(
+                NEW_PORT_BY_URL,
+                NEW_PORT,
+                {NEW_PORT_BY_URL: NEW_PORT},
+                id="proxy for the same url",
+            ),
+        ],
+    )
+    async def test_moves_the_entry_onto_the_port_it_already_holds(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        shares_stream: bool,
+        held_port: str,
+        new_port: str,
+        other_names: dict[str, str],
+    ):
+        arcana_on_every_port.shares_stream = shares_stream
+        arcana_on_every_port.other_names.update(other_names)
+        entry = await _set_up_entry_on_old_port(hass, arcana_on_every_port, held_port)
+        arcana_on_every_port.firmware_version = "0.90"
+
+        result = await _reconfigure_while_polling(hass, entry, new_port)
+
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data["serial_port"] == new_port
+        assert entry.data["firmware_version"] == "0.90"
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls[-1] == new_port
+        assert entry.runtime_data.coordinator.data["serial"] == (
+            arcana_on_every_port.serial_number
+        )
+        assert await _poll_signals(entry)
+
     async def test_refuses_a_port_that_reaches_a_different_arcana(
         self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
     ):
@@ -240,7 +309,7 @@ class TestReconfigureStep:
         assert entry.data["serial_port"] == OLD_PORT
         assert entry.unique_id == arcana_on_every_port.serial_number
         assert entry.state is ConfigEntryState.LOADED
-        assert arcana_on_every_port.opened_urls == [OLD_PORT, NEW_PORT]
+        assert await _poll_signals(entry)
 
     async def test_shows_cannot_connect_for_a_port_that_fails(
         self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
@@ -257,7 +326,7 @@ class TestReconfigureStep:
         assert port_key.description == {"suggested_value": NEW_PORT}
         assert entry.data["serial_port"] == OLD_PORT
         assert entry.state is ConfigEntryState.LOADED
-        assert arcana_on_every_port.opened_urls == [OLD_PORT, NEW_PORT]
+        assert await _poll_signals(entry)
 
 
 async def _choose_port_that_fails(

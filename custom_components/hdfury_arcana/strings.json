@@ -7,6 +7,13 @@
         "data": {
           "serial_port": "Serial port"
         }
+      },
+      "reconfigure": {
+        "title": "Change serial port",
+        "description": "Pick the serial port the Arcana is now connected to. The entry keeps its entities and their history. For a port the list doesn't show, choose Enter manually and enter its path or URL.",
+        "data": {
+          "serial_port": "Serial port"
+        }
       }
     },
     "error": {
@@ -14,7 +21,9 @@
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "Device is already configured"
+      "already_configured": "Device is already configured",
+      "reconfigure_successful": "The Arcana's serial port has been changed",
+      "wrong_device": "That port reaches a different Arcana, so the entry stays on its old port. To add that Arcana, add the integration again."
     }
   },
   "options": {

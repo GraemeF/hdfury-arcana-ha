@@ -13,6 +13,7 @@ from homeassistant.components.usb import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import SerialPortSelector
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
@@ -150,6 +151,113 @@ class TestOptionsFlow:
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
         assert entry.options["signal_poll_interval"] == 60
+
+
+OLD_PORT = "/dev/ttyUSB0"
+NEW_PORT = "esphome-hass://esphome/01JAUX2ENTRY?port_name=RS232"
+
+
+async def _set_up_entry_on_old_port(
+    hass: HomeAssistant, arcana: ArcanaOnEveryPort
+) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "serial_port": OLD_PORT,
+            "firmware_version": arcana.firmware_version,
+            "serial_number": arcana.serial_number,
+        },
+        unique_id=arcana.serial_number,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _reconfigure_onto(hass: HomeAssistant, entry: MockConfigEntry, port: str):
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"serial_port": port}
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+def _entity_ids_of(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
+    registry = er.async_get(hass)
+    return {
+        entity.entity_id
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+
+class TestReconfigureStep:
+    """Test moving an existing entry onto another serial port."""
+
+    async def test_offers_the_port_selector_filled_with_the_entrys_port(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
+        entry = await _set_up_entry_on_old_port(hass, arcana_on_every_port)
+
+        result = await entry.start_reconfigure_flow(hass)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        ((port_key, port_field),) = result["data_schema"].schema.items()
+        assert isinstance(port_field, SerialPortSelector)
+        assert port_key.description == {"suggested_value": OLD_PORT}
+
+    async def test_moves_the_entry_onto_the_new_port_and_keeps_its_entities(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
+        entry = await _set_up_entry_on_old_port(hass, arcana_on_every_port)
+        entities_before = _entity_ids_of(hass, entry)
+        arcana_on_every_port.firmware_version = "0.90"
+
+        result = await _reconfigure_onto(hass, entry, NEW_PORT)
+
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+        assert entry.data["serial_port"] == NEW_PORT
+        assert entry.data["firmware_version"] == "0.90"
+        assert entry.unique_id == arcana_on_every_port.serial_number
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls == [OLD_PORT, NEW_PORT, NEW_PORT]
+        assert entities_before
+        assert _entity_ids_of(hass, entry) == entities_before
+
+    async def test_refuses_a_port_that_reaches_a_different_arcana(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
+        entry = await _set_up_entry_on_old_port(hass, arcana_on_every_port)
+        arcana_on_every_port.other_arcanas[NEW_PORT] = "OTHERSN"
+
+        result = await _reconfigure_onto(hass, entry, NEW_PORT)
+
+        assert result["type"] == FlowResultType.ABORT
+        assert result["reason"] == "wrong_device"
+        assert entry.data["serial_port"] == OLD_PORT
+        assert entry.unique_id == arcana_on_every_port.serial_number
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls == [OLD_PORT, NEW_PORT]
+
+    async def test_shows_cannot_connect_for_a_port_that_fails(
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
+    ):
+        entry = await _set_up_entry_on_old_port(hass, arcana_on_every_port)
+        arcana_on_every_port.dead_ports.add(NEW_PORT)
+
+        result = await _reconfigure_onto(hass, entry, NEW_PORT)
+
+        assert result["type"] == FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"]["base"] == "cannot_connect"
+        (port_key,) = result["data_schema"].schema.keys()
+        assert port_key.description == {"suggested_value": NEW_PORT}
+        assert entry.data["serial_port"] == OLD_PORT
+        assert entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.opened_urls == [OLD_PORT, NEW_PORT]
 
 
 async def _choose_port_that_fails(

@@ -62,14 +62,8 @@ class ArcanaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             serial_port = user_input["serial_port"]
-            try:
-                info = await self._validate_connection(serial_port)
-            except TimeoutError, ConnectionError, asyncio.IncompleteReadError, OSError:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error during config flow")
-                errors["base"] = "unknown"
-            else:
+            info = await self._identify_arcana(serial_port, errors)
+            if info is not None:
                 await self.async_set_unique_id(info["serial_number"])
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -88,6 +82,48 @@ class ArcanaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, str] | None = None
+    ) -> FlowResult:
+        """Move an existing entry onto another serial port."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            serial_port = user_input["serial_port"]
+            info = await self._identify_arcana(serial_port, errors)
+            if info is not None:
+                await self.async_set_unique_id(info["serial_number"])
+                self._abort_if_unique_id_mismatch(reason="wrong_device")
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        "serial_port": serial_port,
+                        "firmware_version": info["firmware_version"],
+                    },
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                PORT_SCHEMA, user_input or entry.data
+            ),
+            errors=errors,
+        )
+
+    async def _identify_arcana(
+        self, serial_port: str, errors: dict[str, str]
+    ) -> dict[str, str] | None:
+        """Identify the Arcana on the port, or record in errors why it could not."""
+        try:
+            return await self._validate_connection(serial_port)
+        except TimeoutError, ConnectionError, asyncio.IncompleteReadError, OSError:
+            errors["base"] = "cannot_connect"
+        except Exception:
+            _LOGGER.exception("Unexpected error while identifying the Arcana")
+            errors["base"] = "unknown"
+        return None
 
     async def _validate_connection(self, serial_port: str) -> dict[str, str]:
         """Validate the serial connection by querying version and serial."""

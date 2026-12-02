@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.hdfury_arcana.const import DOMAIN
 from custom_components.hdfury_arcana.coordinator import POLLED_PARAMS
@@ -157,3 +163,70 @@ class TestSignalCoordinatorFailure:
             await hass.async_block_till_done()
 
         assert mock_entry.state.value == "loaded"
+
+
+class TestSetupThatFailsAfterOpeningThePort:
+    """Test that a setup that fails lets go of the port, so a retry can open it."""
+
+    async def test_retries_once_the_arcana_that_was_off_answers(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        mock_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        arcana_on_every_port.powered = False
+
+        with patch(
+            "custom_components.hdfury_arcana.serial_client.COMMAND_TIMEOUT", 0.001
+        ):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+        assert "All params timed out" in caplog.text
+        assert arcana_on_every_port.open_connections() == 0
+
+        arcana_on_every_port.powered = True
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.open_connections() == 1
+
+    @pytest.mark.parametrize(
+        "failure",
+        [RuntimeError, asyncio.CancelledError],
+        ids=["error", "cancellation"],
+    )
+    @pytest.mark.parametrize(
+        "failing_step",
+        [
+            "custom_components.hdfury_arcana.ArcanaSignalCoordinator.async_refresh",
+            "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
+        ],
+        ids=["signal poll", "platform forward"],
+    )
+    async def test_reloads_after_a_later_step_fails(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        mock_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+        failing_step: str,
+        failure: type[BaseException],
+    ):
+        with patch(failing_step, side_effect=failure):
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+        assert "Error setting up entry" in caplog.text
+        caplog.clear()
+        assert arcana_on_every_port.open_connections() == 0
+
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.LOADED
+        assert arcana_on_every_port.open_connections() == 1

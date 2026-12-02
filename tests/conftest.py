@@ -98,6 +98,8 @@ class FakePort:
         self._name = name
 
     def answer(self, data: bytes) -> None:
+        if not self._arcana.powered:
+            return
         args = data.decode().removeprefix("#arcana get ").split()
         if args == ["ver"]:
             reply = f"ARCANA VER: {self._arcana.firmware_version}"
@@ -135,20 +137,27 @@ class ArcanaOnEveryPort:
     shares_stream: bool = False
     """Whether a port open to one client lets another open it too, rather than
     refusing it. The clients then share one byte stream."""
+    powered: bool = True
+    """Whether the Arcana answers commands. A port to an Arcana that is off
+    still opens."""
+    ports: dict[str, FakePort] = field(default_factory=dict)
+
+    def open_connections(self) -> int:
+        """Count the connections that clients hold open, across every port."""
+        return sum(len(port.clients) for port in self.ports.values())
 
 
 @pytest.fixture
 def arcana_on_every_port() -> Iterator[ArcanaOnEveryPort]:
     """Put a fake Arcana on the far end of every port the integration opens."""
     arcana = ArcanaOnEveryPort()
-    ports: dict[str, FakePort] = {}
 
     async def open_arcana(*, url, **settings):
         arcana.opened_urls.append(url)
         name = arcana.other_names.get(url, url)
         if name in arcana.dead_ports:
             raise SerialException(f"Could not open port {url}")
-        port = ports.setdefault(name, FakePort(arcana, name))
+        port = arcana.ports.setdefault(name, FakePort(arcana, name))
         if port.clients and not arcana.shares_stream:
             raise SerialException(f"Port {url} is already open")
         connection = FakeConnection(port)

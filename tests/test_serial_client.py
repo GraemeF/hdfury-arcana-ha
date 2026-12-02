@@ -10,7 +10,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from serialx import SerialException
 
-from custom_components.hdfury_arcana.serial_client import ArcanaSerialClient
+from custom_components.hdfury_arcana.serial_client import (
+    ArcanaSerialClient,
+    DisconnectedByOwner,
+)
 
 
 @pytest.fixture
@@ -509,7 +512,7 @@ class TestDisconnectIsFinal:
             await client.connect()
             await client.disconnect()
 
-            with pytest.raises(ConnectionError, match="disconnected"):
+            with pytest.raises(DisconnectedByOwner):
                 await client.get("ver")
 
         mock_open.assert_called_once()

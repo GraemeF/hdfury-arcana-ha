@@ -19,6 +19,7 @@ from custom_components.hdfury_arcana.coordinator import (
     ArcanaCoordinator,
     ArcanaSignalCoordinator,
 )
+from custom_components.hdfury_arcana.serial_client import DisconnectedByOwner
 
 
 @pytest.fixture
@@ -123,6 +124,20 @@ class TestErrorHandling:
 
         with pytest.raises(UpdateFailed):
             await coordinator._async_update_data()
+
+    async def test_a_poll_its_owner_disconnects_keeps_the_data_it_had(
+        self, coordinator, mock_client
+    ):
+        responses = {p: f"{p}_val" for p in POLLED_PARAMS + STATIC_PARAMS}
+        mock_client.get = AsyncMock(side_effect=lambda p: responses[p])
+        await coordinator.async_refresh()
+        data_before = coordinator.data
+        mock_client.get = AsyncMock(side_effect=DisconnectedByOwner("/dev/ttyUSB0"))
+
+        await coordinator.async_refresh()
+
+        assert coordinator.last_update_success
+        assert coordinator.data == data_before
 
     async def test_single_param_timeout_skips_param(self, coordinator, mock_client):
         responses = {p: f"{p}_val" for p in POLLED_PARAMS + STATIC_PARAMS}
@@ -232,6 +247,20 @@ class TestSignalCoordinator:
         for param in STATUS_PARAMS:
             mock_client.get_status.assert_any_call(param)
             assert data[param] == f"{param}_status"
+
+    async def test_a_poll_its_owner_disconnects_keeps_the_data_it_had(
+        self, signal_coordinator, mock_client
+    ):
+        mock_client.get = AsyncMock(return_value="on")
+        mock_client.get_status = AsyncMock(return_value="none")
+        await signal_coordinator.async_refresh()
+        data_before = signal_coordinator.data
+        mock_client.get = AsyncMock(side_effect=DisconnectedByOwner("/dev/ttyUSB0"))
+
+        await signal_coordinator.async_refresh()
+
+        assert signal_coordinator.last_update_success
+        assert signal_coordinator.data == data_before
 
     async def test_includes_static_data(self, signal_coordinator, mock_client):
         get_responses = {p: f"{p}_val" for p in SIGNAL_POLLED_PARAMS}

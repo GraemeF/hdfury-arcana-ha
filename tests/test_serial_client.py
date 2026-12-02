@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,6 +15,8 @@ from custom_components.hdfury_arcana.serial_client import (
     ArcanaSerialClient,
     DisconnectedByOwner,
 )
+
+from .conftest import ARCANA_SETTINGS, ArcanaOnEveryPort
 
 
 @pytest.fixture
@@ -592,6 +595,36 @@ class TestTransportErrorMarksDisconnected:
             await client.get("scalemode")
 
         assert not client.connected
+
+
+class TestTransportErrorClosesTheConnection:
+    """Test that a command that fails mid-connection lets go of the port."""
+
+    @pytest.mark.parametrize(
+        "link_drop",
+        [
+            lambda: OSError("device unplugged"),
+            lambda: asyncio.IncompleteReadError(b"scalemode", None),
+        ],
+        ids=["OSError", "incomplete read"],
+    )
+    async def test_the_next_command_reconnects_on_a_port_that_admits_one_client(
+        self,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        link_drop: Callable[[], BaseException],
+    ):
+        client = ArcanaSerialClient("/dev/ttyUSB0")
+        await client.connect()
+        error = link_drop()
+        arcana_on_every_port.link_drop = error
+
+        with pytest.raises(type(error)):
+            await client.get("scalemode")
+        arcana_on_every_port.link_drop = None
+
+        assert await client.get("scalemode") == ARCANA_SETTINGS["scalemode"]
+        assert arcana_on_every_port.open_connections() == 1
+        await client.disconnect()
 
 
 class TestRealSerialDevice:

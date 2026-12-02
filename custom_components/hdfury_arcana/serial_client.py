@@ -146,5 +146,5 @@ class ArcanaSerialClient:
             except TimeoutError:
                 raise
             except OSError, asyncio.IncompleteReadError:
-                self._connected = False
+                await self._close()
                 raise

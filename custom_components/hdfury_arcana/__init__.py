@@ -37,6 +37,18 @@ class ArcanaRuntimeData:
 async def async_setup_entry(hass: HomeAssistant, entry: ArcanaConfigEntry) -> bool:
     """Set up HDFury Arcana from a config entry."""
     coordinator = ArcanaCoordinator(hass, entry)
+    try:
+        await _async_load_entry(hass, entry, coordinator)
+    except BaseException:
+        await coordinator.async_disconnect()
+        raise
+    return True
+
+
+async def _async_load_entry(
+    hass: HomeAssistant, entry: ArcanaConfigEntry, coordinator: ArcanaCoordinator
+) -> None:
+    """Fetch the Arcana's state through the coordinator and set up the platforms."""
     await coordinator.async_config_entry_first_refresh()
 
     poll_interval = entry.options.get(
@@ -60,7 +72,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcanaConfigEntry) -> bo
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ArcanaConfigEntry) -> bool:

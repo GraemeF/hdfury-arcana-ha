@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from serialx import SerialException, open_serial_connection
 
@@ -25,6 +27,7 @@ class ArcanaSerialClient:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._connected = False
+        self._disconnected_by_owner = False
         self._lock = asyncio.Lock()
         self._backoff_delay = self.INITIAL_BACKOFF
 
@@ -35,6 +38,7 @@ class ArcanaSerialClient:
 
     async def connect(self) -> None:
         """Open the serial connection."""
+        self._disconnected_by_owner = False
         try:
             self._reader, self._writer = await open_serial_connection(
                 url=self._port, baudrate=BAUD_RATE, byte_size=8, parity="N", stopbits=1
@@ -46,7 +50,26 @@ class ArcanaSerialClient:
         self._backoff_delay = self.INITIAL_BACKOFF
 
     async def disconnect(self) -> None:
-        """Close the serial connection."""
+        """Close the serial connection once the command in flight has its reply.
+
+        No later command reopens the port. Only connect does.
+        """
+        async with self._lock:
+            self._disconnected_by_owner = True
+            await self._close()
+
+    @asynccontextmanager
+    async def port_released(self) -> AsyncIterator[None]:
+        """Close the port for the duration, so that another client can open it.
+
+        Commands wait until the duration ends, and the first of them reopens the
+        port.
+        """
+        async with self._lock:
+            await self._close()
+            yield
+
+    async def _close(self) -> None:
         if self._writer is not None:
             try:
                 self._writer.close()
@@ -88,6 +111,8 @@ class ArcanaSerialClient:
         """Reconnect with exponential backoff if not connected."""
         if self._connected:
             return
+        if self._disconnected_by_owner:
+            raise ConnectionError(f"{self._port} was disconnected")
 
         for attempt in range(self.MAX_RETRIES):
             try:

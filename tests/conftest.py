@@ -21,31 +21,52 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
-class FakeArcana:
-    """Answer commands the way an Arcana does on the far end of its port."""
+class FakeConnection:
+    """One client's connection to a fake port."""
 
-    def __init__(self, serial_number: str, firmware_version: str) -> None:
+    def __init__(self, port: FakePort) -> None:
         self.reader = asyncio.StreamReader()
-        self._serial_number = serial_number
-        self._firmware_version = firmware_version
+        self._port = port
 
     def write(self, data: bytes) -> None:
+        self._port.answer(data)
+
+    def close(self) -> None:
+        """Close the connection."""
+        self._port.clients.remove(self)
+
+    async def wait_closed(self) -> None:
+        """Wait for the connection to close."""
+
+
+class FakePort:
+    """A port with an Arcana on its far end, which sends each reply to every client."""
+
+    def __init__(self, arcana: ArcanaOnEveryPort, name: str) -> None:
+        self.clients: list[FakeConnection] = []
+        self._arcana = arcana
+        self._name = name
+
+    def answer(self, data: bytes) -> None:
         args = data.decode().removeprefix("#arcana get ").split()
         if args == ["ver"]:
-            reply = f"ARCANA VER: {self._firmware_version}"
+            reply = f"ARCANA VER: {self._arcana.firmware_version}"
         elif args == ["serial"]:
-            reply = f"serial {self._serial_number}"
+            serial_number = self._arcana.other_arcanas.get(
+                self._name, self._arcana.serial_number
+            )
+            reply = f"serial {serial_number}"
         elif args[0] == "status":
             reply = f"{args[1].upper()}: none"
         else:
             reply = f"{args[0]} off"
-        self.reader.feed_data(f"{reply}\r\n".encode())
+        # The reply arrives after the command has crossed the wire, so a client
+        # waiting on it lets other clients send in the meantime.
+        asyncio.get_running_loop().call_soon(self._send, reply)
 
-    def close(self) -> None:
-        """Close the connection."""
-
-    async def wait_closed(self) -> None:
-        """Wait for the connection to close."""
+    def _send(self, reply: str) -> None:
+        for client in self.clients:
+            client.reader.feed_data(f"{reply}\r\n".encode())
 
 
 @dataclass
@@ -59,21 +80,29 @@ class ArcanaOnEveryPort:
     """The serial number of a different Arcana on each port named here."""
     dead_ports: set[str] = field(default_factory=set)
     """Ports that fail to open."""
+    other_names: dict[str, str] = field(default_factory=dict)
+    """The port that each name here is another name for."""
+    shares_stream: bool = False
+    """Whether a port open to one client lets another open it too, rather than
+    refusing it. The clients then share one byte stream."""
 
 
 @pytest.fixture
 def arcana_on_every_port() -> Iterator[ArcanaOnEveryPort]:
     """Put a fake Arcana on the far end of every port the integration opens."""
     arcana = ArcanaOnEveryPort()
+    ports: dict[str, FakePort] = {}
 
     async def open_arcana(*, url, **settings):
         arcana.opened_urls.append(url)
-        if url in arcana.dead_ports:
+        name = arcana.other_names.get(url, url)
+        if name in arcana.dead_ports:
             raise SerialException(f"Could not open port {url}")
-        connection = FakeArcana(
-            serial_number=arcana.other_arcanas.get(url, arcana.serial_number),
-            firmware_version=arcana.firmware_version,
-        )
+        port = ports.setdefault(name, FakePort(arcana, name))
+        if port.clients and not arcana.shares_stream:
+            raise SerialException(f"Port {url} is already open")
+        connection = FakeConnection(port)
+        port.clients.append(connection)
         return connection.reader, connection
 
     with patch(

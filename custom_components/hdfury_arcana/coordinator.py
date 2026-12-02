@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -95,6 +96,10 @@ class ArcanaCoordinator(DataUpdateCoordinator[dict[str, str]]):
     async def async_disconnect(self) -> None:
         """Disconnect the serial client."""
         await self._client.disconnect()
+
+    def port_released(self) -> AbstractAsyncContextManager[None]:
+        """Let go of the Arcana's port for the duration, then take it back."""
+        return self._client.port_released()
 
     async def _async_setup(self) -> None:
         """Connect to the device on first refresh."""

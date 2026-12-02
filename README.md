@@ -39,6 +39,10 @@ Copy the `custom_components/hdfury_arcana` directory into your Home Assistant `c
 
 For a port the list doesn't show, choose **Enter manually** at the foot of the list and enter the port's path or URL. A port's URL is the **Device** that **Settings → Connectivity → Serial** shows for it.
 
+### Changing the serial port
+
+To move the Arcana to another port, open the integration's entry and choose **Reconfigure** from its menu, then pick the new port. The entry keeps its entities and their history. The integration checks that the new port reaches the same Arcana, and it leaves the entry on its old port if the port fails or reaches a different Arcana.
+
 ### Options
 
 After setup, go to the integration's options to configure:

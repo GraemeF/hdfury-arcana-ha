@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock, patch
@@ -19,6 +20,55 @@ from custom_components.hdfury_arcana.const import DOMAIN
 def auto_enable_custom_integrations(enable_custom_integrations):
     """Enable custom integrations for all tests."""
     yield
+
+
+@pytest.fixture(autouse=True)
+def no_unexpected_error_logs(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """Fail a test that logs an error it does not assert on.
+
+    A test that expects an error asserts on it through caplog and then calls
+    caplog.clear(), which tells this check the error was expected.
+    """
+    yield
+    errors = [
+        record
+        for phase in ("setup", "call")
+        for record in caplog.get_records(phase)
+        if record.levelno >= logging.ERROR
+    ]
+    if errors:
+        pytest.fail(
+            "Logged errors the test does not assert on:\n"
+            + "\n".join(f"{r.name}: {r.getMessage()}" for r in errors),
+            pytrace=False,
+        )
+
+
+ARCANA_SETTINGS: dict[str, str] = {
+    "scalemode": "auto",
+    "audiomode": "auto",
+    "hdrmode": "auto",
+    "hdrcustomvalue": "1000",
+    "hdrboostvalue": "0",
+    "lldvtohdrmode": "off",
+    "lldvtohdrprimmode": "bt2020",
+    "lldvtohdrminlumvalue": "0",
+    "lldvtohdrmaxlumvalue": "1000",
+    "earcsel": "on",
+    "arcsel": "off",
+    "audsource": "hdmi",
+    "earcdelaymode": "off",
+    "earcdelayvalue": "0",
+    "osdcolorvalue": "0",
+    "osdmode": "on",
+    "osdfade": "0",
+    "rxin5v": "on",
+    "txhpd": "on",
+    "txtmds": "on",
+    "audiochtx": "2",
+    "audiopcm": "on",
+}
+"""A value of the kind a real Arcana answers for each parameter it is asked for."""
 
 
 class FakeConnection:
@@ -59,7 +109,7 @@ class FakePort:
         elif args[0] == "status":
             reply = f"{args[1].upper()}: none"
         else:
-            reply = f"{args[0]} off"
+            reply = f"{args[0]} {ARCANA_SETTINGS[args[0]]}"
         # The reply arrives after the command has crossed the wire, so a client
         # waiting on it lets other clients send in the meantime.
         asyncio.get_running_loop().call_soon(self._send, reply)

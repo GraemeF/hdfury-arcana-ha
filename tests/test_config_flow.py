@@ -26,14 +26,6 @@ from .conftest import ArcanaOnEveryPort
 PROXY_PORT = "esphome-hass://esphome/01JAUX2ENTRY?port_name=RS232"
 
 
-def _make_client_mock(ver="1.0", serial="SN001"):
-    """Create a mock ArcanaSerialClient that returns given ver/serial."""
-    mock_client = AsyncMock()
-    mock_client.get = AsyncMock(side_effect=lambda p: {"ver": ver, "serial": serial}[p])
-    mock_client.disconnect = AsyncMock()
-    return mock_client
-
-
 async def _start_flow(hass: HomeAssistant):
     return await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -91,19 +83,20 @@ class TestUserStep:
         assert arcana_on_every_port.opened_urls == [PROXY_PORT, PROXY_PORT]
 
     async def test_picking_a_local_port_sets_it_up_as_the_entrys_port(
-        self, hass: HomeAssistant
+        self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort
     ):
-        with patch(
-            "custom_components.hdfury_arcana.config_flow.ArcanaSerialClient"
-        ) as mock_cls:
-            mock_cls.return_value = _make_client_mock(ver="2.5", serial="XYZ789")
-            result = await _choose_port(hass, "/dev/ttyUSB0")
+        arcana_on_every_port.firmware_version = "2.5"
+        arcana_on_every_port.serial_number = "XYZ789"
+
+        result = await _choose_port(hass, "/dev/ttyUSB0")
+        await hass.async_block_till_done()
 
         assert result["type"] == FlowResultType.CREATE_ENTRY
         assert result["data"]["serial_port"] == "/dev/ttyUSB0"
         assert result["data"]["firmware_version"] == "2.5"
         assert result["data"]["serial_number"] == "XYZ789"
         assert result["result"].unique_id == "XYZ789"
+        assert result["result"].state is ConfigEntryState.LOADED
 
     async def test_a_url_entered_by_hand_sets_it_up_as_the_entrys_port(
         self, hass: HomeAssistant, arcana_on_every_port: ArcanaOnEveryPort

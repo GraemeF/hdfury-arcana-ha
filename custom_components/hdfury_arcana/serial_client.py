@@ -15,6 +15,10 @@ BAUD_RATE = 19200
 COMMAND_TIMEOUT = 2.0
 
 
+class DisconnectedByOwner(ConnectionError):
+    """The client's owner disconnected it, so it no longer talks to the port."""
+
+
 class ArcanaSerialClient:
     """Async serial client for the HDFury Arcana."""
 
@@ -112,7 +116,7 @@ class ArcanaSerialClient:
         if self._connected:
             return
         if self._disconnected_by_owner:
-            raise ConnectionError(f"{self._port} was disconnected")
+            raise DisconnectedByOwner(f"{self._port} was disconnected")
 
         for attempt in range(self.MAX_RETRIES):
             try:

@@ -10,22 +10,18 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hdfury_arcana.const import DOMAIN
-from custom_components.hdfury_arcana.coordinator import (
-    POLLED_PARAMS,
-    SIGNAL_POLLED_PARAMS,
-    STATIC_PARAMS,
-)
+from custom_components.hdfury_arcana.coordinator import POLLED_PARAMS
 
-from .conftest import ArcanaOnEveryPort
+from .conftest import ARCANA_SETTINGS, ArcanaOnEveryPort
+
+STATIC_ANSWERS = {"ver": "0.88", "serial": "ABC123"}
 
 
 def _mock_client_with_data():
     """Create a mock client that returns data for all params."""
     client = AsyncMock()
     client.connected = True
-    get_responses = {
-        p: f"{p}_val" for p in POLLED_PARAMS + STATIC_PARAMS + SIGNAL_POLLED_PARAMS
-    }
+    get_responses = ARCANA_SETTINGS | STATIC_ANSWERS
     client.get = AsyncMock(side_effect=lambda p: get_responses[p])
     client.get_status = AsyncMock(side_effect=lambda p: f"{p}_status")
     return client
@@ -141,7 +137,9 @@ class TestSignalCoordinatorFailure:
     ):
         mock_client = _mock_client_with_data()
         # Settings get works, but signal params fail
-        settings_responses = {p: f"{p}_val" for p in POLLED_PARAMS + STATIC_PARAMS}
+        settings_responses = {
+            p: ARCANA_SETTINGS[p] for p in POLLED_PARAMS
+        } | STATIC_ANSWERS
 
         def selective_get(p):
             if p in settings_responses:

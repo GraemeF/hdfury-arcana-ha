@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
-from .serial_client import ArcanaSerialClient
+from .serial_client import ArcanaSerialClient, DisconnectedByOwner
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,6 +129,11 @@ class ArcanaCoordinator(DataUpdateCoordinator[dict[str, str]]):
                 self._static_data = {p: data[p] for p in STATIC_PARAMS}
 
             return {**self._static_data, **data}
+        except DisconnectedByOwner:
+            _LOGGER.debug(
+                "%s poll cut short by disconnect, keeping its data", self.name
+            )
+            return self.data
         except (
             ConnectionError,
             OSError,
@@ -199,6 +204,11 @@ class ArcanaSignalCoordinator(DataUpdateCoordinator[dict[str, str]]):
                     continue
 
             return {**self._static_data, **data}
+        except DisconnectedByOwner:
+            _LOGGER.debug(
+                "%s poll cut short by disconnect, keeping its data", self.name
+            )
+            return self.data
         except (
             ConnectionError,
             OSError,

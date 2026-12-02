@@ -103,7 +103,10 @@ class ArcanaCoordinator(DataUpdateCoordinator[dict[str, str]]):
 
     async def _async_setup(self) -> None:
         """Connect to the device on first refresh."""
-        await self._client.connect()
+        try:
+            await self._client.connect()
+        except OSError as err:
+            raise UpdateFailed(str(err)) from err
 
     async def _async_update_data(self) -> dict[str, str]:
         """Fetch settings data from the Arcana."""

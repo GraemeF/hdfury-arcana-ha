@@ -132,6 +132,8 @@ class ArcanaOnEveryPort:
     """The serial number of a different Arcana on each port named here."""
     dead_ports: set[str] = field(default_factory=set)
     """Ports that fail to open."""
+    missing_ports: set[str] = field(default_factory=set)
+    """Ports whose device is not there, such as an unplugged USB adapter."""
     other_names: dict[str, str] = field(default_factory=dict)
     """The port that each name here is another name for."""
     shares_stream: bool = False
@@ -157,6 +159,8 @@ def arcana_on_every_port() -> Iterator[ArcanaOnEveryPort]:
         name = arcana.other_names.get(url, url)
         if name in arcana.dead_ports:
             raise SerialException(f"Could not open port {url}")
+        if name in arcana.missing_ports:
+            raise FileNotFoundError(f"No such file or directory: {url!r}")
         port = arcana.ports.setdefault(name, FakePort(arcana, name))
         if port.clients and not arcana.shares_stream:
             raise SerialException(f"Port {url} is already open")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -230,3 +231,39 @@ class TestSetupThatFailsAfterOpeningThePort:
 
         assert mock_config_entry.state is ConfigEntryState.LOADED
         assert arcana_on_every_port.open_connections() == 1
+
+
+class TestSetupOnAPortThatWillNotOpen:
+    """Test that a port that will not open leaves the entry to retry quietly."""
+
+    @pytest.mark.parametrize(
+        "unopenable_ports",
+        ["dead_ports", "missing_ports"],
+        ids=["port refuses to open", "device is missing"],
+    )
+    async def test_retries_quietly_until_the_port_opens(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        mock_config_entry: MockConfigEntry,
+        caplog: pytest.LogCaptureFixture,
+        unopenable_ports: str,
+    ):
+        port = mock_config_entry.data["serial_port"]
+        getattr(arcana_on_every_port, unopenable_ports).add(port)
+
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+        assert not [
+            record
+            for record in caplog.records
+            if record.exc_info and record.levelno > logging.DEBUG
+        ]
+
+        getattr(arcana_on_every_port, unopenable_ports).remove(port)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_config_entry.state is ConfigEntryState.LOADED

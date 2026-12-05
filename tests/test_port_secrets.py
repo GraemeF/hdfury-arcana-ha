@@ -120,3 +120,21 @@ async def test_link_failure_mid_command_leaves_out_secrets(
         await coordinator.async_set("scalemode", "auto")
 
     assert_no_secrets(raised.value)
+
+
+async def test_password_that_serialx_cuts_short_at_a_hash_is_left_out(
+    hass: HomeAssistant,
+):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"serial_port": "esphome://proxy.local/?password=correct#horse"},
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        port_failing_with(SerialException("Bad password correct")),
+        pytest.raises(UpdateFailed, match="Bad password") as raised,
+    ):
+        await ArcanaCoordinator(hass, entry)._async_setup()
+
+    assert "correct" not in "".join(traceback.format_exception(raised.value))

@@ -21,10 +21,13 @@ SECRET_PORT_PARAMS = frozenset({"key", "password", "noise_psk"})
 def port_secrets(port: str) -> list[str]:
     """Return each form in which a message may quote a secret from the port address."""
     secrets: set[str] = set()
-    for pair in port.partition("?")[2].split("&"):
-        name, _, value = pair.partition("=")
-        if unquote_plus(name) in SECRET_PORT_PARAMS:
-            secrets.update((value, unquote(value), unquote_plus(value)))
+    query = port.partition("?")[2]
+    # serialx ends the query at a "#", but a user may type one inside a password
+    for reading in (query, query.partition("#")[0]):
+        for pair in reading.split("&"):
+            name, _, value = pair.partition("=")
+            if unquote_plus(name) in SECRET_PORT_PARAMS:
+                secrets.update((value, unquote(value), unquote_plus(value)))
     # Longest first, so that no secret is left half replaced by a shorter one
     return sorted(filter(None, secrets), key=len, reverse=True)
 

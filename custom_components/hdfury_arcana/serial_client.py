@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import unquote, unquote_plus
 
 from serialx import SerialException, open_serial_connection
 
@@ -13,6 +14,22 @@ _LOGGER = logging.getLogger(__name__)
 
 BAUD_RATE = 19200
 COMMAND_TIMEOUT = 2.0
+
+SECRET_PORT_PARAMS = frozenset({"key", "password", "noise_psk"})
+
+
+def port_secrets(port: str) -> list[str]:
+    """Return each form in which a message may quote a secret from the port address."""
+    secrets: set[str] = set()
+    query = port.partition("?")[2]
+    # serialx ends the query at a "#", but a user may type one inside a password
+    for reading in (query, query.partition("#")[0]):
+        for pair in reading.split("&"):
+            name, _, value = pair.partition("=")
+            if unquote_plus(name) in SECRET_PORT_PARAMS:
+                secrets.update((value, unquote(value), unquote_plus(value)))
+    # Longest first, so that no secret is left half replaced by a shorter one
+    return sorted(filter(None, secrets), key=len, reverse=True)
 
 
 class DisconnectedByOwner(ConnectionError):
@@ -28,6 +45,7 @@ class ArcanaSerialClient:
 
     def __init__(self, port: str) -> None:
         self._port = port
+        self._secrets = port_secrets(port)
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._connected = False
@@ -47,11 +65,22 @@ class ArcanaSerialClient:
             self._reader, self._writer = await open_serial_connection(
                 url=self._port, baudrate=BAUD_RATE, byte_size=8, parity="N", stopbits=1
             )
+        except TimeoutError as err:
+            raise TimeoutError(self._redact(str(err))) from self._cause_to_log(err)
         # serialx raises ValueError when a network device has no port by that name
-        except (SerialException, ValueError) as err:
-            raise ConnectionError(str(err)) from err
+        except (SerialException, ValueError, OSError) as err:
+            raise ConnectionError(self._redact(str(err))) from self._cause_to_log(err)
         self._connected = True
         self._backoff_delay = self.INITIAL_BACKOFF
+
+    def _redact(self, text: str) -> str:
+        for secret in self._secrets:
+            text = text.replace(secret, "REDACTED")
+        return text
+
+    def _cause_to_log(self, error: Exception) -> Exception | None:
+        """Leave a cause out of tracebacks where it may quote the port's secrets."""
+        return None if self._secrets else error
 
     async def disconnect(self) -> None:
         """Close the serial connection once the command in flight has its reply.
@@ -116,7 +145,7 @@ class ArcanaSerialClient:
         if self._connected:
             return
         if self._disconnected_by_owner:
-            raise DisconnectedByOwner(f"{self._port} was disconnected")
+            raise DisconnectedByOwner(self._redact(f"{self._port} was disconnected"))
 
         for attempt in range(self.MAX_RETRIES):
             try:
@@ -145,6 +174,11 @@ class ArcanaSerialClient:
                 return raw.decode().strip()
             except TimeoutError:
                 raise
-            except OSError, asyncio.IncompleteReadError:
+            except OSError as err:
+                await self._close()
+                raise ConnectionError(self._redact(str(err))) from self._cause_to_log(
+                    err
+                )
+            except asyncio.IncompleteReadError:
                 await self._close()
                 raise

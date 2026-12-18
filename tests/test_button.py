@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hdfury_arcana.button import (
@@ -15,6 +16,8 @@ from custom_components.hdfury_arcana.button import (
     ArcanaRefreshButtonEntity,
 )
 from custom_components.hdfury_arcana.coordinator import ArcanaCoordinator
+
+from .conftest import ArcanaOnEveryPort
 
 
 @pytest.fixture
@@ -87,3 +90,25 @@ class TestFactoryResetButton:
         await entity.async_press()
 
         mock_client.set.assert_called_once_with("factoryreset", "3")
+
+    async def test_a_fresh_setup_registers_the_button_disabled(
+        self,
+        hass: HomeAssistant,
+        arcana_on_every_port: ArcanaOnEveryPort,
+        mock_config_entry: MockConfigEntry,
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        registry = er.async_get(hass)
+        entity_id = registry.async_get_entity_id(
+            "button",
+            "hdfury_arcana",
+            f"{arcana_on_every_port.serial_number}_factoryreset",
+        )
+
+        assert entity_id is not None
+        assert (
+            registry.async_get(entity_id).disabled_by
+            is er.RegistryEntryDisabler.INTEGRATION
+        )

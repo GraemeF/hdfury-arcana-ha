@@ -53,6 +53,8 @@ class ArcanaRefreshButtonEntity(ArcanaEntity, ButtonEntity):
 class ArcanaFactoryResetButtonEntity(ArcanaEntity, ButtonEntity):
     """Button entity that performs a factory reset."""
 
+    _attr_entity_registry_enabled_default = False
+
     def __init__(self, coordinator: ArcanaCoordinator) -> None:
         super().__init__(coordinator, "factoryreset")
         self._attr_translation_key = "factoryreset"

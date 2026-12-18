@@ -73,7 +73,6 @@ After setup, go to the integration's options to configure:
 | LLDV to HDR min luminance | 0–10000 | Min luminance for DV datablock in LLDV → HDR10 conversion. |
 | LLDV to HDR max luminance | 0–10000 | Max luminance for DV datablock in LLDV → HDR10 conversion. |
 | OSD colour | 0–31 | Text colour for on-screen display. |
-| OSD timer | 0–255 | OSD auto-hide timer in seconds. |
 | OSD fade | 0–255 | OSD fade timer in seconds. 0 = no fade. |
 
 ### Switch Entities (settings)
@@ -93,7 +92,7 @@ After setup, go to the integration's options to configure:
 | Hotplug | Triggers HDMI hotplug event, causing source to re-negotiate. |
 | Reboot | Restarts the Arcana unit. |
 | Refresh | Triggers an immediate poll of all settings and signal status. |
-| Factory reset | Resets the Arcana to factory defaults. |
+| Factory reset | Resets the Arcana to factory defaults. Disabled by default; enable it in the entity settings before use. |
 
 ### Sensor Entities (diagnostic)
 

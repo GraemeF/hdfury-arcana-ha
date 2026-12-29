@@ -39,7 +39,7 @@ pytest or ruff yourself, because each task caches its result against its
 source files.
 
 The tests use
-[pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component)
+[pytest-homeassistant](https://github.com/home-assistant/core/tree/dev/packages/pytest-homeassistant)
 and never touch a real device. Shared fixtures live in `tests/conftest.py`.
 
 **A change that needs the device needs someone who has one.** Say in the pull

@@ -57,5 +57,5 @@ the release through the Release workflow.
 - Entity properties must guard against `coordinator.data` being `None`
 - Base entity caches serial/firmware at init (device_info doesn't need live data)
 - `async_unload_entry` unloads platforms first, then disconnects serial
-- Tests use `pytest-homeassistant-custom-component` — shared fixtures in
+- Tests use `pytest-homeassistant` — shared fixtures in
   `conftest.py`, per-file coordinator fixtures with test-specific mock data

@@ -11,19 +11,25 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "aiousbwatcher>=1.1.2",
-    # pytest-homeassistant-custom-component 0.13.375 patches
-    # habluetooth.util.recover_adapter, which habluetooth 10 removed.
-    "habluetooth<10",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
-    "pytest-homeassistant-custom-component>=0.13.344",
+    "pytest-homeassistant[bluetooth]==2026.12.3",
     "ruff==0.17.8",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# Home Assistant has to install its httpx alias before respx is imported.
+addopts = "-p no:respx"
+pythonpath = ["."]
+# Warnings from Home Assistant's own code and the backoff library it uses.
+filterwarnings = [
+    "ignore:Inheritance class HomeAssistantApplication from web.Application:DeprecationWarning",
+    "ignore:It is recommended to use web.(AppKey|RequestKey):UserWarning:homeassistant.components.http",
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:backoff",
+]
 testpaths = ["tests"]
 
 [tool.ruff]

@@ -14,7 +14,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pytest-cov>=5.0",
-    "pytest-homeassistant[bluetooth]==2026.12.3",
+    "pytest-homeassistant[bluetooth]==2026.12.4",
     "ruff==0.17.8",
 ]
 

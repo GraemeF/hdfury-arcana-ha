@@ -10,6 +10,12 @@
       "description": "CI runs the Python that Home Assistant core supports. Raise the cap when Home Assistant adds the next Python.",
       "matchDepNames": ["python"],
       "allowedVersions": "<3.15"
+    },
+    {
+      "description": "Renovate gives no release timestamp to an update of an action pinned to a branch, so its release-age status would stay pending for ever. Renovate still opens the pull request only once the commit reaches minimumReleaseAge.",
+      "matchDatasources": ["github-digest"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
 }
